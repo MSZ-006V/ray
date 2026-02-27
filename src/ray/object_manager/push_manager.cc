@@ -92,6 +92,46 @@ void PushManager::ScheduleRemainingPushes() {
   }
 }
 
+// void PushManager::ScheduleRemainingPushes() {
+//   // Shortest Job First (SJF) based on the number of remaining chunks.
+//   while (chunks_in_flight_ < max_chunks_in_flight_ && !push_requests_with_chunks_to_send_.empty()) {
+    
+//     auto best_iter = push_requests_with_chunks_to_send_.end();
+//     uint64_t min_chunks_left = std::numeric_limits<uint64_t>::max();
+
+//     for (auto iter = push_requests_with_chunks_to_send_.begin(); 
+//          iter != push_requests_with_chunks_to_send_.end(); ++iter) {
+//       if (iter->num_chunks_to_send_ < min_chunks_left) {
+//         min_chunks_left = iter->num_chunks_to_send_;
+//         best_iter = iter;
+//       }
+//     }
+
+//     if (best_iter == push_requests_with_chunks_to_send_.end()) {
+//       break;
+//     }
+
+//     auto &push_state = *best_iter;
+//     push_state.SendOneChunk();
+//     chunks_in_flight_ += 1;
+
+//     if (push_state.num_chunks_to_send_ == 0) {
+//       auto push_state_map_iter = push_state_map_.find(push_state.node_id_);
+//       RAY_CHECK(push_state_map_iter != push_state_map_.end());
+
+//       auto &dest_map = push_state_map_iter->second;
+//       auto dest_map_iter = dest_map.find(push_state.object_id_);
+//       RAY_CHECK(dest_map_iter != dest_map.end());
+
+//       push_requests_with_chunks_to_send_.erase(dest_map_iter->second);
+//       dest_map.erase(dest_map_iter);
+//       if (dest_map.empty()) {
+//         push_state_map_.erase(push_state_map_iter);
+//       }
+//     }
+//   }
+// }
+
 void PushManager::HandleNodeRemoved(const NodeID &node_id) {
   auto push_state_map_iter = push_state_map_.find(node_id);
   if (push_state_map_iter == push_state_map_.end()) {
