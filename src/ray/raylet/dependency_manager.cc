@@ -170,7 +170,8 @@ void DependencyManager::CancelGetRequest(const WorkerID &worker_id) {
 bool DependencyManager::RequestTaskDependencies(
     const TaskID &task_id,
     const std::vector<rpc::ObjectReference> &required_objects,
-    const TaskMetricsKey &task_key) {
+    const TaskMetricsKey &task_key,
+    int64_t pull_priority) {
   RAY_LOG(DEBUG) << "Adding dependencies for task " << task_id
                  << ". Required objects length: " << required_objects.size();
 
@@ -200,7 +201,8 @@ bool DependencyManager::RequestTaskDependencies(
 
   if (!required_objects.empty()) {
     task_entry->pull_request_id =
-        object_manager_.Pull(required_objects, BundlePriority::TASK_ARGS, task_key);
+        object_manager_.Pull(required_objects, BundlePriority::TASK_ARGS, task_key,
+                             pull_priority);
     RAY_LOG(DEBUG) << "Started pull for dependencies of task " << task_id
                    << " request: " << task_entry->pull_request_id;
   }

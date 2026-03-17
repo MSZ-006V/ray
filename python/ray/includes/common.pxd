@@ -322,12 +322,9 @@ cdef extern from "ray/core_worker/common.h" nogil:
         CTaskOptions(c_string name, int num_returns,
                      unordered_map[c_string, double] &resources,
                      c_string concurrency_group_name,
-                     int64_t generator_backpressure_num_objects)
-        CTaskOptions(c_string name, int num_returns,
-                     unordered_map[c_string, double] &resources,
-                     c_string concurrency_group_name,
                      int64_t generator_backpressure_num_objects,
-                     c_string serialized_runtime_env)
+                     c_string serialized_runtime_env,
+                     int64_t pull_priority)
 
     cdef cppclass CActorCreationOptions "ray::core::ActorCreationOptions":
         CActorCreationOptions()

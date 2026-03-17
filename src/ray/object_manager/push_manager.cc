@@ -23,23 +23,24 @@ namespace ray {
 void PushManager::StartPush(const NodeID &dest_id,
                             const ObjectID &obj_id,
                             int64_t num_chunks,
-                            std::function<void(int64_t)> send_chunk_fn) {
+                            std::function<void(int64_t)> send_chunk_fn,
+                            int64_t priority) {
   auto push_id = std::make_pair(dest_id, obj_id);
   RAY_CHECK(num_chunks > 0);
 
   auto it = push_info_.find(push_id);
   if (it == push_info_.end()) {
     chunks_remaining_ += num_chunks;
-    auto push_state = std::make_unique<PushState>(num_chunks, send_chunk_fn);
+    auto push_state = std::make_unique<PushState>(num_chunks, send_chunk_fn, priority);
     push_requests_with_chunks_to_send_.push_back(
         std::make_pair(push_id, push_state.get()));
     push_info_[push_id] = std::move(push_state);
   } else {
     RAY_LOG(DEBUG) << "Duplicate push request " << push_id.first << ", " << push_id.second
                    << ", resending all the chunks.";
+    // Use the higher priority when duplicate requests arrive.
+    it->second->priority = std::max(it->second->priority, priority);
     if (it->second->NoChunksToSend()) {
-      // if all the chunks have been sent, the push request needs to be re-added to
-      // `push_requests_with_chunks_to_send_`.
       push_requests_with_chunks_to_send_.push_back(
           std::make_pair(push_id, it->second.get()));
     }
@@ -62,32 +63,35 @@ void PushManager::OnChunkComplete(const NodeID &dest_id, const ObjectID &obj_id)
 }
 
 void PushManager::ScheduleRemainingPushes() {
-  bool keep_looping = true;
-  // Loop over all active pushes for approximate round-robin prioritization.
-  // TODO(ekl) this isn't the best implementation of round robin, we should
-  // consider tracking the number of chunks active per-push and balancing those.
-  while (chunks_in_flight_ < max_chunks_in_flight_ && keep_looping) {
-    // Loop over each active push and try to send another chunk.
-    auto it = push_requests_with_chunks_to_send_.begin();
-    keep_looping = false;
-    while (it != push_requests_with_chunks_to_send_.end() &&
-           chunks_in_flight_ < max_chunks_in_flight_) {
-      auto push_id = it->first;
-      auto &info = it->second;
-      if (info->SendOneChunk()) {
-        chunks_in_flight_ += 1;
-        keep_looping = true;
-        RAY_LOG(DEBUG) << "Sending chunk " << info->next_chunk_id << " of "
-                       << info->num_chunks << " for push " << push_id.first << ", "
-                       << push_id.second << ", chunks in flight " << NumChunksInFlight()
-                       << " / " << max_chunks_in_flight_
-                       << " max, remaining chunks: " << NumChunksRemaining();
-      }
-      if (info->NoChunksToSend()) {
-        it = push_requests_with_chunks_to_send_.erase(it);
-      } else {
-        it++;
-      }
+  // Sort by priority descending so higher-priority pushes get all available
+  // chunk slots before lower-priority ones. std::list::sort is stable, so
+  // pushes with equal priority preserve their insertion (FIFO) order.
+  push_requests_with_chunks_to_send_.sort(
+      [](const std::pair<PushID, PushState *> &a,
+         const std::pair<PushID, PushState *> &b) {
+        return a.second->priority > b.second->priority;
+      });
+
+  auto it = push_requests_with_chunks_to_send_.begin();
+  while (it != push_requests_with_chunks_to_send_.end() &&
+         chunks_in_flight_ < max_chunks_in_flight_) {
+    auto push_id = it->first;
+    auto &info = it->second;
+    // Send as many chunks as possible for this push before moving on to the
+    // next (lower-priority) push.
+    while (chunks_in_flight_ < max_chunks_in_flight_ && info->SendOneChunk()) {
+      chunks_in_flight_ += 1;
+      RAY_LOG(DEBUG) << "Sending chunk " << info->next_chunk_id << " of "
+                     << info->num_chunks << " for push " << push_id.first << ", "
+                     << push_id.second << " (priority " << info->priority
+                     << "), chunks in flight " << NumChunksInFlight()
+                     << " / " << max_chunks_in_flight_
+                     << " max, remaining chunks: " << NumChunksRemaining();
+    }
+    if (info->NoChunksToSend()) {
+      it = push_requests_with_chunks_to_send_.erase(it);
+    } else {
+      it++;
     }
   }
 }

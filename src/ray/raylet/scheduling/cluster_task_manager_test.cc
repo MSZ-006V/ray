@@ -197,7 +197,8 @@ class MockTaskDependencyManager : public TaskDependencyManagerInterface {
 
   bool RequestTaskDependencies(const TaskID &task_id,
                                const std::vector<rpc::ObjectReference> &required_objects,
-                               const TaskMetricsKey &task_key) {
+                               const TaskMetricsKey &task_key,
+                               int64_t pull_priority = 0) {
     RAY_CHECK(subscribed_tasks.insert(task_id).second);
     for (auto &obj_ref : required_objects) {
       if (missing_objects_.find(ObjectRefToId(obj_ref)) != missing_objects_.end()) {

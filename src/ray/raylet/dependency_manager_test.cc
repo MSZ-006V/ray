@@ -33,7 +33,8 @@ class MockObjectManager : public ObjectManagerInterface {
  public:
   uint64_t Pull(const std::vector<rpc::ObjectReference> &object_refs,
                 BundlePriority prio,
-                const TaskMetricsKey &task_key) {
+                const TaskMetricsKey &task_key,
+                int64_t priority = 0) override {
     if (prio == BundlePriority::GET_REQUEST) {
       active_get_requests.insert(req_id);
     } else if (prio == BundlePriority::WAIT_REQUEST) {

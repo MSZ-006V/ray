@@ -121,8 +121,9 @@ ObjectManager::ObjectManager(
     return local_objects_.count(object_id) != 0;
   };
   const auto &send_pull_request = [this](const ObjectID &object_id,
-                                         const NodeID &client_id) {
-    SendPullRequest(object_id, client_id);
+                                         const NodeID &client_id,
+                                         int64_t priority) {
+    SendPullRequest(object_id, client_id, priority);
   };
   const auto &cancel_pull_request = [this](const ObjectID &object_id) {
     // We must abort this object because it may have only been partially
@@ -232,9 +233,11 @@ void ObjectManager::HandleObjectDeleted(const ObjectID &object_id) {
 
 uint64_t ObjectManager::Pull(const std::vector<rpc::ObjectReference> &object_refs,
                              BundlePriority prio,
-                             const TaskMetricsKey &task_key) {
+                             const TaskMetricsKey &task_key,
+                             int64_t priority) {
   std::vector<rpc::ObjectReference> objects_to_locate;
-  auto request_id = pull_manager_->Pull(object_refs, prio, task_key, &objects_to_locate);
+  auto request_id =
+      pull_manager_->Pull(object_refs, prio, task_key, &objects_to_locate, priority);
 
   const auto &callback = [this](const ObjectID &object_id,
                                 const std::unordered_set<NodeID> &client_ids,
@@ -271,15 +274,17 @@ void ObjectManager::CancelPull(uint64_t request_id) {
   }
 }
 
-void ObjectManager::SendPullRequest(const ObjectID &object_id, const NodeID &client_id) {
+void ObjectManager::SendPullRequest(const ObjectID &object_id,
+                                    const NodeID &client_id,
+                                    int64_t priority) {
   auto rpc_client = GetRpcClient(client_id);
   if (rpc_client) {
-    // Try pulling from the client.
     rpc_service_.post(
-        [this, object_id, client_id, rpc_client]() {
+        [this, object_id, client_id, rpc_client, priority]() {
           rpc::PullRequest pull_request;
           pull_request.set_object_id(object_id.Binary());
           pull_request.set_node_id(self_node_id_.Binary());
+          pull_request.set_pull_priority(priority);
 
           rpc_client->Pull(
               pull_request,
@@ -336,17 +341,19 @@ void ObjectManager::HandleSendFinished(const ObjectID &object_id,
   }
 }
 
-void ObjectManager::Push(const ObjectID &object_id, const NodeID &node_id) {
+void ObjectManager::Push(const ObjectID &object_id,
+                         const NodeID &node_id,
+                         int64_t priority) {
   RAY_LOG(DEBUG) << "Push on " << self_node_id_ << " to " << node_id << " of object "
-                 << object_id;
+                 << object_id << " priority " << priority;
   if (local_objects_.count(object_id) != 0) {
-    return PushLocalObject(object_id, node_id);
+    return PushLocalObject(object_id, node_id, priority);
   }
 
   // Push from spilled object directly if the object is on local disk.
   auto object_url = get_spilled_object_url_(object_id);
   if (!object_url.empty() && RayConfig::instance().is_external_storage_type_fs()) {
-    return PushFromFilesystem(object_id, node_id, object_url);
+    return PushFromFilesystem(object_id, node_id, object_url, priority);
   }
 
   // Avoid setting duplicated timer for the same object and node pair.
@@ -380,7 +387,9 @@ void ObjectManager::Push(const ObjectID &object_id, const NodeID &node_id) {
   }
 }
 
-void ObjectManager::PushLocalObject(const ObjectID &object_id, const NodeID &node_id) {
+void ObjectManager::PushLocalObject(const ObjectID &object_id,
+                                    const NodeID &node_id,
+                                    int64_t priority) {
   const ObjectInfo &object_info = local_objects_[object_id].object_info;
   uint64_t data_size = static_cast<uint64_t>(object_info.data_size);
   uint64_t metadata_size = static_cast<uint64_t>(object_info.metadata_size);
@@ -421,16 +430,17 @@ void ObjectManager::PushLocalObject(const ObjectID &object_id, const NodeID &nod
                      node_id,
                      std::make_shared<ChunkObjectReader>(std::move(object_reader),
                                                          config_.object_chunk_size),
-                     /*from_disk=*/false);
+                     /*from_disk=*/false,
+                     priority);
 }
 
 void ObjectManager::PushFromFilesystem(const ObjectID &object_id,
                                        const NodeID &node_id,
-                                       const std::string &spilled_url) {
-  // SpilledObjectReader::CreateSpilledObjectReader does synchronous IO; schedule it off
-  // main thread.
+                                       const std::string &spilled_url,
+                                       int64_t priority) {
   rpc_service_.post(
-      [this, object_id, node_id, spilled_url, chunk_size = config_.object_chunk_size]() {
+      [this, object_id, node_id, spilled_url, chunk_size = config_.object_chunk_size,
+       priority]() {
         auto optional_spilled_object =
             SpilledObjectReader::CreateSpilledObjectReader(spilled_url);
         if (!optional_spilled_object.has_value()) {
@@ -449,11 +459,13 @@ void ObjectManager::PushFromFilesystem(const ObjectID &object_id,
             [this,
              object_id,
              node_id,
-             chunk_object_reader = std::move(chunk_object_reader)]() {
+             chunk_object_reader = std::move(chunk_object_reader),
+             priority]() {
               PushObjectInternal(object_id,
                                  node_id,
                                  std::move(chunk_object_reader),
-                                 /*from_disk=*/true);
+                                 /*from_disk=*/true,
+                                 priority);
             },
             "ObjectManager.PushLocalSpilledObjectInternal");
       },
@@ -463,7 +475,8 @@ void ObjectManager::PushFromFilesystem(const ObjectID &object_id,
 void ObjectManager::PushObjectInternal(const ObjectID &object_id,
                                        const NodeID &node_id,
                                        std::shared_ptr<ChunkObjectReader> chunk_reader,
-                                       bool from_disk) {
+                                       bool from_disk,
+                                       int64_t priority) {
   auto rpc_client = GetRpcClient(node_id);
   if (!rpc_client) {
     // Push is best effort, so do nothing here.
@@ -478,11 +491,12 @@ void ObjectManager::PushObjectInternal(const ObjectID &object_id,
 
   auto push_id = UniqueID::FromRandom();
   push_manager_->StartPush(
-      node_id, object_id, chunk_reader->GetNumChunks(), [=](int64_t chunk_id) {
+      node_id,
+      object_id,
+      chunk_reader->GetNumChunks(),
+      [=](int64_t chunk_id) {
         rpc_service_.post(
             [=]() {
-              // Post to the multithreaded RPC event loop so that data is copied
-              // off of the main thread.
               SendObjectChunk(
                   push_id,
                   object_id,
@@ -490,8 +504,6 @@ void ObjectManager::PushObjectInternal(const ObjectID &object_id,
                   chunk_id,
                   rpc_client,
                   [=](const Status &status) {
-                    // Post back to the main event loop because the
-                    // PushManager is not thread-safe.
                     main_service_->post(
                         [this, node_id, object_id]() {
                           push_manager_->OnChunkComplete(node_id, object_id);
@@ -502,7 +514,8 @@ void ObjectManager::PushObjectInternal(const ObjectID &object_id,
                   from_disk);
             },
             "ObjectManager.Push");
-      });
+      },
+      priority);
 }
 
 void ObjectManager::SendObjectChunk(const UniqueID &push_id,
@@ -637,11 +650,13 @@ void ObjectManager::HandlePull(rpc::PullRequest request,
                                rpc::SendReplyCallback send_reply_callback) {
   ObjectID object_id = ObjectID::FromBinary(request.object_id());
   NodeID node_id = NodeID::FromBinary(request.node_id());
+  int64_t priority = request.pull_priority();
   RAY_LOG(DEBUG) << "Received pull request from node " << node_id << " for object ["
-                 << object_id << "].";
+                 << object_id << "] priority " << priority;
 
-  main_service_->post([this, object_id, node_id]() { Push(object_id, node_id); },
-                      "ObjectManager.HandlePull");
+  main_service_->post(
+      [this, object_id, node_id, priority]() { Push(object_id, node_id, priority); },
+      "ObjectManager.HandlePull");
   send_reply_callback(Status::OK(), nullptr, nullptr);
 }
 

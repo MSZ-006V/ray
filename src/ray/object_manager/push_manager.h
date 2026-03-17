@@ -48,10 +48,14 @@ class PushManager {
   /// \param send_chunk_fn This function will be called with args 0...{num_chunks-1}.
   ///                      The caller promises to call PushManager::OnChunkComplete()
   ///                      once a call to send_chunk_fn finishes.
+  /// \param priority Scheduling priority. Higher value = higher priority.
+  ///                 Pushes with higher priority will have all their chunks sent
+  ///                 before lower priority pushes. Default 0.
   void StartPush(const NodeID &dest_id,
                  const ObjectID &obj_id,
                  int64_t num_chunks,
-                 std::function<void(int64_t)> send_chunk_fn);
+                 std::function<void(int64_t)> send_chunk_fn,
+                 int64_t priority = 0);
 
   /// Called every time a chunk completes to trigger additional sends.
   /// TODO(ekl) maybe we should cancel the entire push on error.
@@ -82,6 +86,8 @@ class PushManager {
   struct PushState {
     /// total number of chunks of this object.
     const int64_t num_chunks;
+    /// Scheduling priority. Higher value = higher priority.
+    int64_t priority;
     /// The function to send chunks with.
     std::function<void(int64_t)> chunk_send_fn;
     /// The index of the next chunk to send.
@@ -91,8 +97,11 @@ class PushManager {
     /// The number of chunks remaining to send.
     int64_t num_chunks_to_send;
 
-    PushState(int64_t num_chunks, std::function<void(int64_t)> chunk_send_fn)
+    PushState(int64_t num_chunks,
+              std::function<void(int64_t)> chunk_send_fn,
+              int64_t priority = 0)
         : num_chunks(num_chunks),
+          priority(priority),
           chunk_send_fn(chunk_send_fn),
           next_chunk_id(0),
           num_chunks_inflight(0),

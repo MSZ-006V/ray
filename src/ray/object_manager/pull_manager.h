@@ -67,7 +67,8 @@ class PullManager {
   PullManager(
       NodeID &self_node_id,
       const std::function<bool(const ObjectID &)> object_is_local,
-      const std::function<void(const ObjectID &, const NodeID &)> send_pull_request,
+      const std::function<void(const ObjectID &, const NodeID &, int64_t)>
+          send_pull_request,
       const std::function<void(const ObjectID &)> cancel_pull_request,
       const std::function<void(const ObjectID &, rpc::ErrorType)> fail_pull_request,
       const RestoreSpilledObjectCallback restore_spilled_object,
@@ -92,7 +93,8 @@ class PullManager {
   uint64_t Pull(const std::vector<rpc::ObjectReference> &object_ref_bundle,
                 BundlePriority prio,
                 const TaskMetricsKey &task_key,
-                std::vector<rpc::ObjectReference> *objects_to_locate);
+                std::vector<rpc::ObjectReference> *objects_to_locate,
+                int64_t priority = 0);
 
   /// Update the pull requests that are currently being pulled, according to
   /// the current capacity. The PullManager will choose the objects to pull by
@@ -186,7 +188,8 @@ class PullManager {
           spilled_url(),
           next_pull_time(first_retry_time),
           num_retries(0),
-          bundle_request_ids() {}
+          bundle_request_ids(),
+          priority(0) {}
     std::vector<NodeID> client_locations;
     std::string spilled_url;
     NodeID spilled_node_id;
@@ -204,6 +207,8 @@ class PullManager {
     // object. This includes bundle requests whose objects are not actively
     // being pulled.
     absl::flat_hash_set<uint64_t> bundle_request_ids;
+    // Max pull priority across all associated bundle requests.
+    int64_t priority;
 
     // An object is pullable if we know the size and it's not pending
     // creation due to object reconstruction.
@@ -227,14 +232,19 @@ class PullManager {
   /// A helper structure for tracking information about each ongoing bundle pull request.
   struct BundlePullRequest {
     BundlePullRequest(std::vector<ObjectID> requested_objects,
-                      const TaskMetricsKey &task_key)
-        : objects(std::move(requested_objects)), task_key(task_key) {}
+                      const TaskMetricsKey &task_key,
+                      int64_t priority = 0)
+        : objects(std::move(requested_objects)),
+          task_key(task_key),
+          priority(priority) {}
     // All the objects that this bundle is trying to pull.
     const std::vector<ObjectID> objects;
     // All the objects that are pullable.
     absl::flat_hash_set<ObjectID> pullable_objects;
     // The name of the task, if a task arg request, otherwise the empty string.
     const TaskMetricsKey task_key;
+    // Pull priority for object transfer scheduling. Higher = higher priority.
+    const int64_t priority;
 
     void MarkObjectAsPullable(const ObjectID &object) {
       pullable_objects.emplace(object);
@@ -436,7 +446,8 @@ class PullManager {
   /// See the constructor's arguments.
   NodeID self_node_id_;
   const std::function<bool(const ObjectID &)> object_is_local_;
-  const std::function<void(const ObjectID &, const NodeID &)> send_pull_request_;
+  const std::function<void(const ObjectID &, const NodeID &, int64_t)>
+      send_pull_request_;
   const std::function<void(const ObjectID &)> cancel_pull_request_;
   const RestoreSpilledObjectCallback restore_spilled_object_;
   const std::function<double()> get_time_seconds_;

@@ -209,6 +209,10 @@ _task_only_options = {
             "whenever `next` is called). Use -1 to disable this feature. "
         ),
     ),
+    "pull_priority": Option(
+        (int, type(None)),
+        default_value=0,
+    ),
 }
 
 _actor_only_options = {

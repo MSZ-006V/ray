@@ -352,6 +352,10 @@ class RemoteFunction:
         if generator_backpressure_num_objects is None:
             generator_backpressure_num_objects = -1
 
+        pull_priority = task_options.get("pull_priority", 0)
+        if pull_priority is None:
+            pull_priority = 0
+
         max_retries = task_options["max_retries"]
         retry_exceptions = task_options["retry_exceptions"]
         if isinstance(retry_exceptions, (list, tuple)):
@@ -439,6 +443,7 @@ class RemoteFunction:
                 worker.debugger_breakpoint,
                 serialized_runtime_env_info or "{}",
                 generator_backpressure_num_objects,
+                pull_priority,
             )
             # Reset worker's debug context from the last "remote" command
             # (which applies only to this .remote call).

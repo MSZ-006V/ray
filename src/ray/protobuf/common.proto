@@ -497,6 +497,9 @@ message TaskSpec {
   // TODO(sang): Maybe we should consolidate all streaming generator related config
   // to a separate message?
   int64 generator_backpressure_num_objects = 38;
+  // Pull priority for object transfer scheduling on PushManager.
+  // Higher value = higher priority. Default 0 (round-robin).
+  int64 pull_priority = 39;
 }
 
 message TaskInfoEntry {

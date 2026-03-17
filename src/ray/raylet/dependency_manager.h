@@ -33,7 +33,8 @@ class TaskDependencyManagerInterface {
   virtual bool RequestTaskDependencies(
       const TaskID &task_id,
       const std::vector<rpc::ObjectReference> &required_objects,
-      const TaskMetricsKey &task_key) = 0;
+      const TaskMetricsKey &task_key,
+      int64_t pull_priority = 0) = 0;
   virtual void RemoveTaskDependencies(const TaskID &task_id) = 0;
   virtual bool TaskDependenciesBlocked(const TaskID &task_id) const = 0;
   virtual bool CheckObjectLocal(const ObjectID &object_id) const = 0;
@@ -157,7 +158,8 @@ class DependencyManager : public TaskDependencyManagerInterface {
   /// \return Void.
   bool RequestTaskDependencies(const TaskID &task_id,
                                const std::vector<rpc::ObjectReference> &required_objects,
-                               const TaskMetricsKey &task_key);
+                               const TaskMetricsKey &task_key,
+                               int64_t pull_priority = 0);
 
   /// Cancel a task's dependencies. We will no longer attempt to fetch any
   /// remote dependencies, if no other task or worker requires them.

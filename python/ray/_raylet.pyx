@@ -3754,7 +3754,8 @@ cdef class CoreWorker:
                     scheduling_strategy,
                     c_string debugger_breakpoint,
                     c_string serialized_runtime_env_info,
-                    int64_t generator_backpressure_num_objects
+                    int64_t generator_backpressure_num_objects,
+                    int64_t pull_priority=0,
                     ):
         cdef:
             unordered_map[c_string, double] c_resources
@@ -3787,7 +3788,8 @@ cdef class CoreWorker:
                 name, num_returns, c_resources,
                 b"",
                 generator_backpressure_num_objects,
-                serialized_runtime_env_info)
+                serialized_runtime_env_info,
+                pull_priority)
 
             current_c_task_id = current_task.native()
 
@@ -4007,7 +4009,9 @@ cdef class CoreWorker:
                         num_returns,
                         c_resources,
                         concurrency_group_name,
-                        generator_backpressure_num_objects),
+                        generator_backpressure_num_objects,
+                        b"{}",
+                        0),
                     max_retries,
                     retry_exceptions,
                     serialized_retry_exception_allowlist,

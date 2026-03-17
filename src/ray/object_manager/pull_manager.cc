@@ -23,7 +23,8 @@ namespace ray {
 PullManager::PullManager(
     NodeID &self_node_id,
     const std::function<bool(const ObjectID &)> object_is_local,
-    const std::function<void(const ObjectID &, const NodeID &)> send_pull_request,
+    const std::function<void(const ObjectID &, const NodeID &, int64_t)>
+        send_pull_request,
     const std::function<void(const ObjectID &)> cancel_pull_request,
     const std::function<void(const ObjectID &, rpc::ErrorType)> fail_pull_request,
     const RestoreSpilledObjectCallback restore_spilled_object,
@@ -48,9 +49,8 @@ PullManager::PullManager(
 uint64_t PullManager::Pull(const std::vector<rpc::ObjectReference> &object_ref_bundle,
                            BundlePriority prio,
                            const TaskMetricsKey &task_key,
-                           std::vector<rpc::ObjectReference> *objects_to_locate) {
-  // To avoid edge cases dealing with duplicated object ids in the bundle,
-  // canonicalize the set up-front by dropping all duplicates.
+                           std::vector<rpc::ObjectReference> *objects_to_locate,
+                           int64_t priority) {
   absl::flat_hash_set<ObjectID> seen;
   std::vector<rpc::ObjectReference> deduplicated;
   for (const auto &ref : object_ref_bundle) {
@@ -61,21 +61,19 @@ uint64_t PullManager::Pull(const std::vector<rpc::ObjectReference> &object_ref_b
     }
   }
 
-  BundlePullRequest bundle_pull_request(ObjectRefsToIds(deduplicated), task_key);
+  BundlePullRequest bundle_pull_request(
+      ObjectRefsToIds(deduplicated), task_key, priority);
   const uint64_t req_id = next_req_id_++;
   RAY_LOG(DEBUG) << "Start pull request " << req_id
-                 << ". Bundle size: " << bundle_pull_request.objects.size();
+                 << ". Bundle size: " << bundle_pull_request.objects.size()
+                 << ", priority: " << priority;
 
   for (const auto &ref : deduplicated) {
     const auto obj_id = ObjectRefToId(ref);
     auto it = object_pull_requests_.find(obj_id);
     if (it == object_pull_requests_.end()) {
       RAY_LOG(DEBUG) << "Pull of object " << obj_id;
-      // We don't have a pull for this object yet. Ask the caller to
-      // send us notifications about the object's location.
       objects_to_locate->push_back(ref);
-      // The first pull request doesn't need to be special case. Instead we can just let
-      // the retry timer fire immediately.
       it = object_pull_requests_.emplace(obj_id, ObjectPullRequest(get_time_seconds_()))
                .first;
     } else {
@@ -84,6 +82,7 @@ uint64_t PullManager::Pull(const std::vector<rpc::ObjectReference> &object_ref_b
       }
     }
     it->second.bundle_request_ids.insert(req_id);
+    it->second.priority = std::max(it->second.priority, priority);
   }
 
   if (prio == BundlePriority::GET_REQUEST) {
@@ -513,30 +512,29 @@ bool PullManager::PullFromRandomLocation(const ObjectID &object_id) {
   auto &node_vector = it->second.client_locations;
   auto &spilled_node_id = it->second.spilled_node_id;
 
+  int64_t priority = it->second.priority;
+
   if (node_vector.empty()) {
-    // Pull from remote node, it will be restored prior to push.
     if (!spilled_node_id.IsNil() && spilled_node_id != self_node_id_) {
       RAY_LOG(DEBUG) << "Sending pull request from " << self_node_id_
                      << " to spilled location at " << spilled_node_id << " of object "
-                     << object_id;
-      send_pull_request_(object_id, spilled_node_id);
+                     << object_id << " priority " << priority;
+      send_pull_request_(object_id, spilled_node_id, priority);
       return true;
     }
-    // The timer should never fire if there are no expected client locations.
     return false;
   }
 
   RAY_CHECK(!object_is_local_(object_id));
 
-  // Choose a random client to pull the object from.
-  // Generate a random index.
   std::uniform_int_distribution<int> distribution(0, node_vector.size() - 1);
   int node_index = distribution(gen_);
   NodeID node_id = node_vector[node_index];
   RAY_CHECK(node_id != self_node_id_);
   RAY_LOG(DEBUG) << "Sending pull request from " << self_node_id_
-                 << " to in-memory location at " << node_id << " of object " << object_id;
-  send_pull_request_(object_id, node_id);
+                 << " to in-memory location at " << node_id << " of object " << object_id
+                 << " priority " << priority;
+  send_pull_request_(object_id, node_id, priority);
   return true;
 }
 

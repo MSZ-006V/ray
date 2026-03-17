@@ -105,7 +105,8 @@ class ObjectManagerInterface {
  public:
   virtual uint64_t Pull(const std::vector<rpc::ObjectReference> &object_refs,
                         BundlePriority prio,
-                        const TaskMetricsKey &task_key) = 0;
+                        const TaskMetricsKey &task_key,
+                        int64_t priority = 0) = 0;
   virtual void CancelPull(uint64_t request_id) = 0;
   virtual bool PullRequestActiveOrWaitingForMetadata(uint64_t request_id) const = 0;
   virtual int64_t PullManagerNumInactivePullsByTaskName(
@@ -203,7 +204,9 @@ class ObjectManager : public ObjectManagerInterface,
   /// \param object_id The object's object id.
   /// \param node_id The remote node's id.
   /// \return Void.
-  void Push(const ObjectID &object_id, const NodeID &node_id);
+  void Push(const ObjectID &object_id,
+            const NodeID &node_id,
+            int64_t priority = 0);
 
   /// Pull a bundle of objects. This will attempt to make all objects in the
   /// bundle local until the request is canceled with the returned ID.
@@ -213,7 +216,8 @@ class ObjectManager : public ObjectManagerInterface,
   /// \return A request ID that can be used to cancel the request.
   uint64_t Pull(const std::vector<rpc::ObjectReference> &object_refs,
                 BundlePriority prio,
-                const TaskMetricsKey &task_key) override;
+                const TaskMetricsKey &task_key,
+                int64_t priority = 0) override;
 
   /// Cancels the pull request with the given ID. This cancels any fetches for
   /// objects that were passed to the original pull request, if no other pull
@@ -270,7 +274,9 @@ class ObjectManager : public ObjectManagerInterface,
   /// \param object_id The object's object id.
   /// \param node_id The remote node's id.
   /// \return Void.
-  void PushLocalObject(const ObjectID &object_id, const NodeID &node_id);
+  void PushLocalObject(const ObjectID &object_id,
+                       const NodeID &node_id,
+                       int64_t priority = 0);
 
   /// Pushing a known spilled object to a remote object manager.
   /// \param object_id The object's object id.
@@ -279,7 +285,8 @@ class ObjectManager : public ObjectManagerInterface,
   /// \return Void.
   void PushFromFilesystem(const ObjectID &object_id,
                           const NodeID &node_id,
-                          const std::string &spilled_url);
+                          const std::string &spilled_url,
+                          int64_t priority = 0);
 
   /// The internal implementation of pushing an object.
   ///
@@ -292,7 +299,8 @@ class ObjectManager : public ObjectManagerInterface,
   void PushObjectInternal(const ObjectID &object_id,
                           const NodeID &node_id,
                           std::shared_ptr<ChunkObjectReader> chunk_reader,
-                          bool from_disk);
+                          bool from_disk,
+                          int64_t priority = 0);
 
   /// Send one chunk of the object to remote object manager
   ///
@@ -385,7 +393,9 @@ class ObjectManager : public ObjectManagerInterface,
   ///
   /// \param object_id Object id
   /// \param client_id Remote server client id
-  void SendPullRequest(const ObjectID &object_id, const NodeID &client_id);
+  void SendPullRequest(const ObjectID &object_id,
+                       const NodeID &client_id,
+                       int64_t priority = 0);
 
   /// Get the rpc client according to the node ID
   ///

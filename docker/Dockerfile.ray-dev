@@ -1,0 +1,23 @@
+# 从本机构建的 wheel 安装 Ray，用于开发迭代：改源码 → 打 wheel → 打镜像 → 推/拷到各节点
+# 使用：在 ray 仓库根目录先打 wheel，再 build：
+#   cd python && pip wheel . --no-build-isolation -w ../dist && cd ..
+#   docker build -f docker/Dockerfile.ray-dev -t ray-dev:latest .
+ARG PYTHON_VERSION=3.10
+FROM python:${PYTHON_VERSION}-slim-bookworm
+
+RUN apt-get update -y \
+    && apt-get install -y --no-install-recommends \
+        libgcc-s1 \
+        libstdc++6 \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# 构建上下文中需要包含 dist/ray-*.whl（在仓库根目录执行 pip wheel 生成）
+# 只安装 ray wheel，依赖由 pip 从 PyPI 拉取，避免 dist 中混入 cp313 等不兼容的依赖 wheel
+COPY dist/ /tmp/dist/
+RUN pip install --no-cache-dir /tmp/dist/ray-*.whl \
+    && pip install --no-cache-dir numpy \
+    && rm -rf /tmp/dist
+
+# 默认直接执行 ray，便于 run 时覆盖为 ray start ...
+ENTRYPOINT ["ray"]
